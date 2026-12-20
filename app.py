@@ -128,7 +128,7 @@ if st.session_state.step == 1:
 
     col1, col2 = st.columns(2)
     with col1:
-        name = st.text_input("毛孩名字（選填，請使用暱稱）", value=st.session_state.pet.get("name", "Audi"))
+        name = st.text_input("毛孩名字（選填，請使用暱稱）", value=st.session_state.pet.get("name", ""))
         species = st.radio("物種", ["狗狗", "貓咪"], horizontal=True, index=0 if st.session_state.pet.get("species", "狗狗") != "貓咪" else 1)
         breed = st.text_input("品種", value=st.session_state.pet.get("breed", "柴犬"))
     with col2:
