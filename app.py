@@ -74,7 +74,7 @@ def call_groq(pet_info: str, symptom_text: str) -> str:
 """
         chat_completion = client.chat.completions.create(
             messages=[{"role": "user", "content": prompt}],
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",   # 目前免費可用的較強模型（原 llama-3.3-70b-versatile 已下架）
             temperature=0.3,
             max_tokens=500,
         )
