@@ -128,12 +128,12 @@ if st.session_state.step == 1:
 
     col1, col2 = st.columns(2)
     with col1:
-        name = st.text_input("毛孩名字（選填，請使用暱稱）", value=st.session_state.pet.get("name", ""))
-        species = st.radio("物種", ["狗狗", "貓咪"], horizontal=True)
-        breed = st.text_input("品種", value=st.session_state.pet.get("breed", "柴犬" if species == "狗狗" else "米克斯"))
+        name = st.text_input("毛孩名字（選填，請使用暱稱）", value=st.session_state.pet.get("name", "Audi"))
+        species = st.radio("物種", ["狗狗", "貓咪"], horizontal=True, index=0 if st.session_state.pet.get("species", "狗狗") != "貓咪" else 1)
+        breed = st.text_input("品種", value=st.session_state.pet.get("breed", "柴犬"))
     with col2:
-        age = st.text_input("年齡（例如：3歲、8個月）", value=st.session_state.pet.get("age", "3歲"))
-        weight = st.text_input("體重（例如：8.5公斤、4公斤）", value=st.session_state.pet.get("weight", "8公斤"))
+        age = st.number_input("年齡（歲）", min_value=0.1, max_value=25.0, value=float(st.session_state.pet.get("age", 5.0)), step=0.5)
+        weight = st.number_input("體重（公斤）", min_value=0.1, max_value=80.0, value=float(st.session_state.pet.get("weight", 9.3)), step=0.1, format="%.1f")
         history = st.text_area("病史／特殊狀況（選填）", height=100, placeholder="例如：曾有過敏、結紮、慢性腸胃問題…")
 
     st.caption("🔮 未來 AI 說明：品種、年齡、體重與病史將作為風險因子，提供給 AI 參考。")
@@ -154,7 +154,7 @@ if st.session_state.step == 1:
 elif st.session_state.step == 2:
     st.markdown("### 02｜今天的毛孩怎麼了？")
     pet = st.session_state.pet
-    st.markdown(f"**{pet['name']}**（{pet['species']}・{pet['breed']}・{pet['age']}・{pet['weight']}）")
+    st.markdown(f"**{pet['name']}**（{pet['species']}・{pet['breed']}・{pet['age']}歲・{pet['weight']}公斤）")
 
     st.info("請用自己的話描述毛孩今天的狀況（目前已串接 AI 理解自然語言）。")
 
@@ -184,10 +184,10 @@ elif st.session_state.step == 3:
     symptom_text = st.session_state.extra
 
     st.markdown("### 03｜AI 急診團隊會診")
-    st.markdown(f"**評估對象**：{pet['name']}（{pet['species']}・{pet['breed']}・{pet['age']}・{pet['weight']}）")
+    st.markdown(f"**評估對象**：{pet['name']}（{pet['species']}・{pet['breed']}・{pet['age']}歲・{pet['weight']}公斤）")
     st.markdown(f"**主訴**：{symptom_text}")
 
-    pet_info = f"{pet['species']}，{pet['breed']}，{pet['age']}，體重 {pet['weight']}。病史：{pet['history'] or '無'}"
+    pet_info = f"{pet['species']}，{pet['breed']}，{pet['age']}歲，體重 {pet['weight']} 公斤。病史：{pet['history'] or '無'}"
 
     with st.status("正在進行雙層 Multi-Agent 會診…", expanded=True) as status:
         st.write("🟢 第一層：5 位急診評估 Agent 獨立分析中…")
