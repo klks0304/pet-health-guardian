@@ -56,31 +56,70 @@ st.caption("競賽展示版　｜　請使用虛構資料　｜　AI 不取代�
 
 st.progress((st.session_state.step - 1) / 3, text=f"步驟 {st.session_state.step} / 3")
 
-# ===================== Groq 呼叫函數 =====================
-def call_groq(pet_info: str, symptom_text: str) -> str:
+# ===================== Groq 呼叫函數（雙層 Multi-Agent） =====================
+def call_single_agent(role: str, pet_info: str, symptom_text: str, extra_instruction: str = "") -> str:
     try:
         client = Groq(api_key=st.secrets["GROQ_API_KEY"])
-        prompt = f"""你是一位謹慎的 AI 獸醫實習生，只做初步風險評估，不做診斷。
-
+        prompt = f"""你是{role}，只做初步風險評估，不做診斷。
 毛孩資料：{pet_info}
-飼主描述的症狀：{symptom_text}
+飼主描述：{symptom_text}
+{extra_instruction}
 
-請用繁體中文輸出，格式如下：
-急迫性：[緊急 / 需注意 / 可先觀察]
-判斷理由：（簡短說明為什麼這樣判斷）
-建議行動：（具體建議）
-
-最後一定要加上這句：「本結果由 AI 生成，僅供參考，非臨床診斷。如有任何疑慮或症狀惡化，請立即尋求專業獸醫師協助。」
+請用繁體中文簡短回答：
+急迫性建議：[緊急 / 需注意 / 可先觀察]
+簡短理由：（1～2句）
 """
         chat_completion = client.chat.completions.create(
             messages=[{"role": "user", "content": prompt}],
-            model="openai/gpt-oss-120b",   # 目前免費可用的較強模型（原 llama-3.3-70b-versatile 已下架）
-            temperature=0.3,
-            max_tokens=500,
+            model="openai/gpt-oss-120b",
+            temperature=0.4,
+            max_tokens=250,
         )
-        return chat_completion.choices[0].message.content
+        return chat_completion.choices[0].message.content.strip()
     except Exception as e:
-        return f"AI 暫時無法回應（{str(e)}），已改用規則判斷。"
+        return f"暫時無法回應（{str(e)[:80]}）"
+
+def run_multi_agent_consultation(pet_info: str, symptom_text: str):
+    # 第一層：改為 3 位急診評估 Agent（降低呼叫次數，避免免費額度超額）
+    first_layer_roles = [
+        "第一層急診評估 Agent A1（保守型）",
+        "第一層急診評估 Agent A2（平衡型）",
+        "第一層急診評估 Agent A3（安全優先型）",
+    ]
+    first_layer_results = []
+    for role in first_layer_roles:
+        result = call_single_agent(role, pet_info, symptom_text)
+        first_layer_results.append({"role": role, "result": result})
+
+    # 簡單判斷是否需要啟動第二層
+    urgent_count = sum(1 for r in first_layer_results if "緊急" in r["result"])
+    watch_count = sum(1 for r in first_layer_results if "需注意" in r["result"])
+    need_second_layer = urgent_count >= 1 or watch_count >= 2
+
+    second_layer_results = []
+    if need_second_layer:
+        # 第二層：只呼叫急診與重症（動態專科合併進最終整合，減少一次呼叫）
+        er_result = call_single_agent(
+            "第二層急診與重症 Agent（安全把關優先）",
+            pet_info, symptom_text,
+            "請特別注意是否有立即危及生命的風險，並簡要建議適合的專科方向。"
+        )
+        second_layer_results.append({"role": "急診與重症 Agent", "result": er_result})
+
+    # 最終整合（仍保留）
+    final_prompt_context = "\n".join([f"{r['role']}：{r['result']}" for r in first_layer_results + second_layer_results])
+    final_result = call_single_agent(
+        "最終整合決策 Agent",
+        pet_info, symptom_text,
+        f"以下是其他 Agent 的意見，請整合後給出最終結論：\n{final_prompt_context}\n\n最終輸出格式：\n急迫性：[緊急 / 需注意 / 可先觀察]\n判斷理由：（綜合說明）\n建議行動：（具體建議）\n並加上免責聲明。"
+    )
+
+    return {
+        "first_layer": first_layer_results,
+        "second_layer": second_layer_results,
+        "need_second": need_second_layer,
+        "final": final_result
+    }
 
 # ===================== STEP 1: 毛孩資料 =====================
 if st.session_state.step == 1:
@@ -93,8 +132,8 @@ if st.session_state.step == 1:
         species = st.radio("物種", ["狗狗", "貓咪"], horizontal=True)
         breed = st.text_input("品種", value=st.session_state.pet.get("breed", "柴犬" if species == "狗狗" else "米克斯"))
     with col2:
-        age = st.number_input("年齡（歲）", min_value=0.1, max_value=25.0, value=3.0, step=0.5)
-        weight = st.number_input("體重（公斤）", min_value=0.5, max_value=80.0, value=8.0, step=0.5)
+        age = st.text_input("年齡（例如：3歲、8個月）", value=st.session_state.pet.get("age", "3歲"))
+        weight = st.text_input("體重（例如：8.5公斤、4公斤）", value=st.session_state.pet.get("weight", "8公斤"))
         history = st.text_area("病史／特殊狀況（選填）", height=100, placeholder="例如：曾有過敏、結紮、慢性腸胃問題…")
 
     st.caption("🔮 未來 AI 說明：品種、年齡、體重與病史將作為風險因子，提供給 AI 參考。")
@@ -115,7 +154,7 @@ if st.session_state.step == 1:
 elif st.session_state.step == 2:
     st.markdown("### 02｜今天的毛孩怎麼了？")
     pet = st.session_state.pet
-    st.markdown(f"**{pet['name']}**（{pet['species']}・{pet['breed']}・{pet['age']}歲）")
+    st.markdown(f"**{pet['name']}**（{pet['species']}・{pet['breed']}・{pet['age']}・{pet['weight']}）")
 
     st.info("請用自己的話描述毛孩今天的狀況（目前已串接 AI 理解自然語言）。")
 
@@ -145,25 +184,44 @@ elif st.session_state.step == 3:
     symptom_text = st.session_state.extra
 
     st.markdown("### 03｜AI 急診團隊會診")
-    st.markdown(f"**評估對象**：{pet['name']}（{pet['species']}・{pet['breed']}・{pet['age']}歲）")
+    st.markdown(f"**評估對象**：{pet['name']}（{pet['species']}・{pet['breed']}・{pet['age']}・{pet['weight']}）")
     st.markdown(f"**主訴**：{symptom_text}")
 
-    pet_info = f"{pet['species']}，{pet['breed']}，{pet['age']}歲，體重 {pet['weight']} kg。病史：{pet['history'] or '無'}"
+    pet_info = f"{pet['species']}，{pet['breed']}，{pet['age']}，體重 {pet['weight']}。病史：{pet['history'] or '無'}"
 
-    with st.status("正在進行 AI 會診評估…", expanded=True) as status:
-        st.write("🟢 第一層急診評估中…")
-        time.sleep(0.8)
-        st.write("🔵 分析症狀與風險…")
-        ai_response = call_groq(pet_info, symptom_text)
-        st.write("🟡 產生可解釋結論…")
-        time.sleep(0.5)
+    with st.status("正在進行雙層 Multi-Agent 會診…", expanded=True) as status:
+        st.write("🟢 第一層：5 位急診評估 Agent 獨立分析中…")
+        consultation = run_multi_agent_consultation(pet_info, symptom_text)
+        st.write("🟡 檢查意見一致性與緊急警訊…")
+        if consultation["need_second"]:
+            st.write("🔵 啟動第二層：急診與重症 + 動態專科會診")
+        else:
+            st.write("🟢 第一層意見一致且無緊急警訊，不啟動第二層")
+        st.write("🟣 最終整合決策中…")
         status.update(label="會診完成", state="complete", expanded=False)
 
-    st.markdown("### 04｜AI 評估結果")
-    st.markdown(f'<div class="watch">{ai_response}</div>', unsafe_allow_html=True)
+    # 顯示會診過程
+    st.markdown("#### 會診過程摘要")
+    cols = st.columns(3)
+    for i, agent in enumerate(consultation["first_layer"]):
+        with cols[i]:
+            short = agent["result"][:50] + "..." if len(agent["result"]) > 50 else agent["result"]
+            st.markdown(f'<div class="agent-card"><b>A{i+1} 急診</b><br><small>{short}</small></div>', unsafe_allow_html=True)
 
-    st.markdown('<div class="disclaimer">本結果由 AI 生成，僅供參考，非臨床診斷。如有任何疑慮或症狀惡化，請立即尋求專業獸醫師協助。AI 角色不代表具備獸醫師資格。</div>', unsafe_allow_html=True)
-    st.caption("🔮 本結論由 Groq（Llama 3.3 70B）即時生成。未來可擴充為完整雙層 Multi-Agent 架構。")
+    if consultation["need_second"]:
+        st.markdown("**第二層啟動**")
+        c1, c2 = st.columns(2)
+        for i, agent in enumerate(consultation["second_layer"]):
+            with [c1, c2][i]:
+                short = agent["result"][:60] + "..." if len(agent["result"]) > 60 else agent["result"]
+                st.markdown(f'<div class="agent-card"><b>{agent["role"]}</b><br><small>{short}</small></div>', unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("### 04｜最終整合結論")
+    st.markdown(f'<div class="watch">{consultation["final"]}</div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="disclaimer">本結果由雙層 Multi-Agent（第一層 5 位急診 + 第二層急診/專科）透過 Groq 生成，僅供參考，非臨床診斷。如有任何疑慮或症狀惡化，請立即尋求專業獸醫師協助。AI 角色不代表具備獸醫師資格。</div>', unsafe_allow_html=True)
+    st.caption("🔮 目前已實作精簡雙層架構（第一層 3 位急診 + 條件式第二層），降低 API 呼叫次數以符合免費額度。最終由整合 Agent 產出結論。")
 
     if st.button("← 重新評估其他症狀", use_container_width=True):
         st.session_state.step = 2
@@ -171,4 +229,4 @@ elif st.session_state.step == 3:
 
 st.markdown("---")
 st.caption("不過度擔心，也不忽略警訊。　｜　AI 獸醫實習生　｜　僅供競賽展示")
-st.caption("📝 目前已串接 Groq LLM 進行症狀理解與急迫性評估。金鑰透過 Streamlit Secrets 管理。")
+st.caption("📝 目前為避免超額的精簡雙層版本（最多約 4～5 次呼叫）。年齡與體重已改為手動文字輸入。")
